@@ -169,3 +169,50 @@ Example JSON configuration for Ascend Direct under TENT:
 11. **Fabric Memory mode**: On the A3, with the latest drivers and CANN installed, when using Mooncake Store, `MC_ASCEND_ENABLE_USE_FABRIC_MEM` / `ASCEND_ENABLE_USE_FABRIC_MEM` can be set to enable fabric memory transfer mode (which allows direct access to remote HOST memory).
 
 12. **Auto Connect**: In classic TE, auto connect is enabled by default (`MC_ASCEND_AUTO_CONNECT=1` / `ASCEND_AUTO_CONNECT=1`) when supported, and can be disabled with `0`. In TENT, auto connect is enabled by default and does not need to be specified.
+
+
+### Optional cross-submission batching (Classic only)
+
+Classic Ascend Direct can collect slices from separate TE submissions before
+dispatching them. It reuses the existing target-engine routing, HIXL descriptor
+coalescing and local-copy execution. It does not batch Store metadata RPCs.
+Configuration is read through `GlobalConfig` when the dispatcher is installed:
+
+| Environment variable | Default | Valid values |
+| --- | --- | --- |
+| `MC_ASCEND_BATCHING` | `0` | `0`, `1`, `false`, `true` |
+| `MC_ASCEND_BATCH_MAX_SLICES` | `256` | `1`–`1048576` |
+| `MC_ASCEND_BATCH_MAX_BYTES` | `16777216` | `1`–`1099511627776` bytes |
+| `MC_ASCEND_BATCH_MAX_PENDING_SLICES` | `8192` | `1`–`1048576` |
+| `MC_ASCEND_BATCH_DELAY_US` | `50` | `0`–`1000000` microseconds |
+
+Batching is disabled by default, with no extra worker or queue on that path.
+Invalid environment values are logged and leave the current configuration
+unchanged. These options do not affect TENT or non-Ascend transports.
+
+With batching enabled, one queue belongs to each dispatcher. The first pending
+slice starts a window; later arrivals do not extend it. The worker wakes at the
+slice/byte threshold, a full pending queue, or window expiry. It groups by local
+engine, target segment and READ/WRITE, preserving admission order within each
+route, then bounds each delivered group by the slice/byte limits. An oversized
+individual slice is delivered alone. Original target-engine routing may split a
+group further. No KV payload is copied or repacked by the batcher.
+
+The capacity bounds pending slices, not work already delivered to the original
+thread pools. Full queues backpressure submitters. On shutdown, buffered work
+fails and the batch worker joins before the original dispatcher stops; work
+already handed off keeps its original completion semantics. Keep source and
+destination buffers registered and alive until their original tasks complete.
+
+The delay is an intentional collection window, not an end-to-end latency bound:
+OS scheduling, dispatch and transfer time add to it. A value of zero avoids
+intentional waiting but still uses the batching worker. A single synchronous
+caller cannot aggregate a future API call that starts only after the current
+call returns. Separate TP processes share no queue unless their work reaches
+the same standalone TE, and different local engines remain separate groups.
+
+For experiments, start with `MC_ASCEND_BATCHING=1` and delay values of `0`, `10`
+and `50`. Compare with batching disabled on the same build and fixed workload;
+small serial transfers may regress. `GLOG_vmodule=slice_dispatcher=1` logs each
+delivered group's slice count for a short diagnostic run. Disable verbose logs
+for timing. No A3 throughput improvement is implied by enabling the option.

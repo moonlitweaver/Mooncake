@@ -1,5 +1,13 @@
 set(WORKSPACE "${CMAKE_CURRENT_SOURCE_DIR}")
 
+# Queue contracts run without ACL/HIXL or an Ascend device.
+add_executable(timed_slice_batcher_test
+               ${WORKSPACE}/timed_slice_batcher_test.cpp)
+target_include_directories(timed_slice_batcher_test
+                           PRIVATE ${CMAKE_CURRENT_SOURCE_DIR}/../include)
+target_link_libraries(timed_slice_batcher_test PRIVATE gtest gtest_main pthread)
+add_test(NAME timed_slice_batcher_test COMMAND timed_slice_batcher_test)
+
 add_executable(batch_submit_test ${WORKSPACE}/batch_submit_test.cpp)
 target_link_libraries(batch_submit_test PRIVATE transfer_engine gtest
                                                 gtest_main pthread)

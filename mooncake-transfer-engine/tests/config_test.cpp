@@ -1245,3 +1245,91 @@ TEST_F(MaxSegSizeEnvTest, InvalidOrNonPositiveValuesAreIgnored) {
 
 }  // namespace
 }  // namespace mooncake
+
+namespace mooncake {
+namespace {
+class AscendBatchConfigTest : public ::testing::Test {
+   protected:
+    const std::vector<const char*> names{
+        "MC_ASCEND_BATCHING", "MC_ASCEND_BATCH_MAX_SLICES",
+        "MC_ASCEND_BATCH_MAX_BYTES", "MC_ASCEND_BATCH_MAX_PENDING_SLICES",
+        "MC_ASCEND_BATCH_DELAY_US"};
+    std::vector<std::optional<std::string>> saved;
+    void SetUp() override {
+        for (auto name : names) {
+            const char* value = std::getenv(name);
+            saved.emplace_back(value ? std::optional<std::string>(value)
+                                     : std::nullopt);
+            unsetenv(name);
+        }
+    }
+    void TearDown() override {
+        for (size_t i = 0; i < names.size(); ++i) {
+            if (saved[i])
+                setenv(names[i], saved[i]->c_str(), 1);
+            else
+                unsetenv(names[i]);
+        }
+    }
+};
+
+TEST_F(AscendBatchConfigTest, DefaultsAndExplicitBoolean) {
+    GlobalConfig config;
+    loadGlobalConfig(config);
+    EXPECT_FALSE(config.ascend_batching);
+    EXPECT_EQ(config.ascend_batch_max_slices, 256);
+    EXPECT_EQ(config.ascend_batch_max_bytes, 16777216);
+    EXPECT_EQ(config.ascend_batch_max_pending_slices, 8192);
+    EXPECT_EQ(config.ascend_batch_delay_us, 50);
+    for (const char* value : {"1", "true", "TRUE", "0", "false", "FALSE"}) {
+        setenv(names[0], value, 1);
+        loadGlobalConfig(config);
+        EXPECT_EQ(config.ascend_batching, std::string(value) == "1" ||
+                                              std::string(value) == "true" ||
+                                              std::string(value) == "TRUE");
+    }
+    config.ascend_batching = true;
+    setenv(names[0], "invalid", 1);
+    loadGlobalConfig(config);
+    EXPECT_TRUE(config.ascend_batching);
+}
+
+TEST_F(AscendBatchConfigTest, NumericRangesRejectMalformedValues) {
+    struct Field {
+        const char* name;
+        size_t GlobalConfig::* member;
+        size_t min, max;
+    };
+    const std::vector<Field> fields{
+        {names[1], &GlobalConfig::ascend_batch_max_slices, 1, 1048576},
+        {names[2], &GlobalConfig::ascend_batch_max_bytes, 1, size_t{1} << 40},
+        {names[3], &GlobalConfig::ascend_batch_max_pending_slices, 1, 1048576},
+        {names[4], &GlobalConfig::ascend_batch_delay_us, 0, 1000000}};
+    for (auto field : fields) {
+        for (auto value : {field.min, field.max}) {
+            GlobalConfig config;
+            setenv(field.name, std::to_string(value).c_str(), 1);
+            loadGlobalConfig(config);
+            EXPECT_EQ(config.*(field.member), value);
+        }
+        std::vector<std::string> invalid{"",
+                                         "-1",
+                                         "3us",
+                                         "3.5",
+                                         " 4",
+                                         "+4",
+                                         "99999999999999999999999999",
+                                         std::to_string(field.max + 1)};
+        if (field.min > 0) invalid.push_back("0");
+        for (const auto& value : invalid) {
+            GlobalConfig config;
+            config.*(field.member) = 7;
+            setenv(field.name, value.c_str(), 1);
+            loadGlobalConfig(config);
+            EXPECT_EQ(config.*(field.member), 7) << field.name << "=" << value;
+        }
+        unsetenv(field.name);
+    }
+}
+}  // namespace
+}  // namespace mooncake

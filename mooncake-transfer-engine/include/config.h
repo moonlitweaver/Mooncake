@@ -261,6 +261,12 @@ struct GlobalConfig {
     // Register each standalone Store segment onto all local NPU engines for
     // pairwise remote connections.
     bool ascend_standalone_pairwise = false;
+    // Classic Ascend Direct only; snapshotted when its dispatcher is installed.
+    bool ascend_batching = false;
+    size_t ascend_batch_max_slices = 256;
+    size_t ascend_batch_max_bytes = 16 * 1024 * 1024;
+    size_t ascend_batch_max_pending_slices = 8192;
+    size_t ascend_batch_delay_us = 50;
     bool sunrise_use_device_mem = false;
     // Transient flag scoped to a single TE init: set true by the Store entry
     // (Client::InitTransferEngine) before installing the ascend transport, and

@@ -40,6 +40,7 @@
 #include "transfer_metadata.h"
 #include "transfer_metadata_plugin.h"
 #include "config.h"
+#include "transport/ascend_transport/ascend_direct_transport/slice_dispatcher.h"
 #include <condition_variable>
 #include <cstring>
 #include <deque>
@@ -6648,6 +6649,147 @@ TEST(HostMemoryPinTest,
     executor->finalize();
     EXPECT_EQ(scope.state.acl_unreg_calls, 2);
 }
+
+namespace {
+class RecordingBatchDelegate final : public ISliceDispatcher {
+   public:
+    std::mutex mutex;
+    std::condition_variable cv;
+    std::vector<std::vector<Transport::Slice*>> batches;
+    bool stopped = false;
+    void enqueue(std::vector<Transport::Slice*> slices) override {
+        {
+            std::lock_guard<std::mutex> lock(mutex);
+            EXPECT_FALSE(stopped);
+            batches.push_back(std::move(slices));
+        }
+        cv.notify_all();
+    }
+    void stop() override {
+        std::lock_guard<std::mutex> lock(mutex);
+        stopped = true;
+    }
+};
+
+TEST(AscendBatchingDispatcherTest, DisabledReturnsOriginalDelegate) {
+    auto delegate = std::make_unique<RecordingBatchDelegate>();
+    auto* original = delegate.get();
+    GlobalConfig config;
+    auto dispatcher = WrapWithBatchingDispatcher(std::move(delegate), config);
+    EXPECT_EQ(dispatcher.get(), original);
+    dispatcher->stop();
+}
+
+TEST(AscendBatchingDispatcherTest, AggregatesSubmissionsWithoutMixingRoutes) {
+    auto delegate = std::make_unique<RecordingBatchDelegate>();
+    auto* recorded = delegate.get();
+    GlobalConfig config;
+    config.ascend_batching = true;
+    config.ascend_batch_max_slices = 8;
+    config.ascend_batch_delay_us = 1000000;
+    auto dispatcher = WrapWithBatchingDispatcher(std::move(delegate), config);
+    std::array<Transport::Slice, 8> slices;
+    for (size_t i = 0; i < slices.size(); ++i) {
+        slices[i].ascend_direct.engine_id = i % 2;
+        slices[i].target_id = (i / 2) % 2;
+        slices[i].opcode = TransferRequest::READ;
+        slices[i].length = 1;
+        dispatcher->enqueue({&slices[i]});
+    }
+    bool ready;
+    {
+        std::unique_lock<std::mutex> lock(recorded->mutex);
+        ready = recorded->cv.wait_for(lock, std::chrono::seconds(3), [&] {
+            return recorded->batches.size() == 4;
+        });
+    }
+    dispatcher->stop();
+    ASSERT_TRUE(ready);
+    ASSERT_EQ(recorded->batches.size(), 4);
+    EXPECT_TRUE(recorded->stopped);
+    for (const auto& batch : recorded->batches) {
+        ASSERT_EQ(batch.size(), 2);
+        EXPECT_EQ(batch[0]->ascend_direct.engine_id,
+                  batch[1]->ascend_direct.engine_id);
+        EXPECT_EQ(batch[0]->target_id, batch[1]->target_id);
+        EXPECT_EQ(batch[0]->opcode, batch[1]->opcode);
+    }
+}
+
+TEST(AscendBatchingDispatcherTest, MixedBatchSuccessKeepsOriginalAccounting) {
+    std::array<Transport::BatchDesc, 2> batches;
+    std::array<Transport::Slice, 4> slices;
+    for (size_t b = 0; b < batches.size(); ++b) {
+        auto& batch = batches[b];
+        batch.id = reinterpret_cast<Transport::BatchID>(&batch);
+        batch.batch_size = 2;
+        batch.task_list = std::vector<Transport::TransferTask>(2);
+        for (size_t t = 0; t < 2; ++t) {
+            auto& task = batch.task_list[t];
+            task.batch_id = batch.id;
+            task.slice_count = 1;
+            auto& slice = slices[2 * t + b];
+            slice.task = &task;
+            slice.length = 1;
+            slice.opcode = TransferRequest::READ;
+            slice.target_id = 1;
+            slice.ascend_direct.engine_id = 0;
+            Transport::Slice::sealTaskSubmission(&task);
+        }
+    }
+    auto delegate = std::make_unique<RecordingBatchDelegate>();
+    auto* recorded = delegate.get();
+    GlobalConfig config;
+    config.ascend_batching = true;
+    config.ascend_batch_max_slices = 4;
+    config.ascend_batch_delay_us = 1000000;
+    auto dispatcher = WrapWithBatchingDispatcher(std::move(delegate), config);
+    for (auto& slice : slices) dispatcher->enqueue({&slice});
+    bool ready;
+    {
+        std::unique_lock<std::mutex> lock(recorded->mutex);
+        ready = recorded->cv.wait_for(lock, std::chrono::seconds(3), [&] {
+            return recorded->batches.size() == 1;
+        });
+    }
+    dispatcher->stop();
+    ASSERT_TRUE(ready);
+    ASSERT_EQ(recorded->batches[0].size(), 4);
+    Transport::Slice::markSuccessBatch(recorded->batches[0]);
+    for (const auto& batch : batches) {
+        EXPECT_EQ(batch.finished_task_count.load(), 2);
+        EXPECT_EQ(batch.active_completion_callbacks.load(), 0);
+        for (const auto& task : batch.task_list) {
+            EXPECT_EQ(task.success_slice_count, 1);
+            EXPECT_EQ(task.transferred_bytes, 1);
+        }
+    }
+}
+
+TEST(AscendBatchingDispatcherTest, StopCompletesOriginalTaskFailureAccounting) {
+    auto delegate = std::make_unique<RecordingBatchDelegate>();
+    GlobalConfig config;
+    config.ascend_batching = true;
+    config.ascend_batch_delay_us = 1000000;
+    auto dispatcher = WrapWithBatchingDispatcher(std::move(delegate), config);
+    Transport::TransferTask task;
+    task.slice_count = 2;
+    std::array<Transport::Slice, 2> slices;
+    for (auto& slice : slices) {
+        slice.task = &task;
+        slice.length = 1;
+        slice.opcode = TransferRequest::READ;
+        slice.target_id = 1;
+        slice.ascend_direct.engine_id = 0;
+    }
+    dispatcher->enqueue({&slices[0]});
+    dispatcher->stop();
+    dispatcher->enqueue({&slices[1]});
+    EXPECT_EQ(task.failed_slice_count, 2);
+    for (const auto& slice : slices)
+        EXPECT_EQ(slice.status, Transport::Slice::FAILED);
+}
+}  // namespace
 
 int main(int argc, char** argv) {
     ::testing::InitGoogleTest(&argc, argv);

@@ -17,6 +17,8 @@
 #include "transport/ascend_transport/ascend_direct_transport/transfer_executor_base.h"
 #include "transport/ascend_transport/ascend_direct_transport/utils.h"
 
+#include "transport/ascend_transport/ascend_direct_transport/timed_slice_batcher.h"
+
 #include "common.h"
 #include "config.h"
 
@@ -33,6 +35,53 @@
 
 namespace mooncake {
 namespace {
+using BatchRoute = std::tuple<int32_t, Transport::SegmentID,
+                              Transport::TransferRequest::OpCode>;
+using SliceBatcher = TimedSliceBatcher<Transport::Slice*, BatchRoute>;
+
+class BatchingSliceDispatcher final : public ISliceDispatcher {
+   public:
+    BatchingSliceDispatcher(std::unique_ptr<ISliceDispatcher> delegate,
+                            SliceBatcher::Options options)
+        : delegate_(std::move(delegate)),
+          batcher_(
+              options,
+              [](Transport::Slice* slice) {
+                  return BatchRoute{slice->ascend_direct.engine_id,
+                                    slice->target_id, slice->opcode};
+              },
+              [](Transport::Slice* slice) { return slice->length; },
+              [this](std::vector<Transport::Slice*> slices) {
+                  VLOG(1) << "Ascend slice batch delivered: slices="
+                          << slices.size();
+                  delegate_->enqueue(std::move(slices));
+              },
+              [](std::vector<Transport::Slice*> slices) {
+                  LOG_FIRST_N(WARNING, 1)
+                      << "Ascend batching stopped; failing " << slices.size()
+                      << " buffered slices";
+                  for (auto* slice : slices) slice->markFailed();
+              }) {}
+
+    ~BatchingSliceDispatcher() override { stop(); }
+
+    void enqueue(std::vector<Transport::Slice*> slices) override {
+        batcher_.enqueue(std::move(slices));
+    }
+
+    void stop() override {
+        std::call_once(stop_once_, [this] {
+            batcher_.stop();
+            delegate_->stop();
+        });
+    }
+
+   private:
+    std::unique_ptr<ISliceDispatcher> delegate_;
+    SliceBatcher batcher_;
+    std::once_flag stop_once_;
+};
+
 constexpr size_t kDefaultThreadPoolSize = 16U;
 constexpr size_t kBufferModeThreadPoolSize = 1U;
 constexpr size_t kMaxThreadPoolSize = 32U;
@@ -104,6 +153,27 @@ std::string CpuRangeText(const std::vector<int>& cpus) {
     return out.str();
 }
 }  // namespace
+
+std::unique_ptr<ISliceDispatcher> WrapWithBatchingDispatcher(
+    std::unique_ptr<ISliceDispatcher> delegate, const GlobalConfig& config) {
+    if (!config.ascend_batching) return delegate;
+    SliceBatcher::Options options;
+    options.max_slices = config.ascend_batch_max_slices;
+    options.max_bytes = config.ascend_batch_max_bytes;
+    options.max_pending_slices = config.ascend_batch_max_pending_slices;
+    options.delay = std::chrono::microseconds(config.ascend_batch_delay_us);
+    if (!options.valid()) {
+        LOG(ERROR)
+            << "Invalid Ascend batching configuration; using direct dispatch";
+        return delegate;
+    }
+    LOG(INFO) << "Ascend slice batching enabled: max_slices="
+              << options.max_slices << ", max_bytes=" << options.max_bytes
+              << ", max_pending_slices=" << options.max_pending_slices
+              << ", delay_us=" << options.delay.count();
+    return std::make_unique<BatchingSliceDispatcher>(std::move(delegate),
+                                                     options);
+}
 
 size_t DefaultSliceDispatcher::resolveThreadPoolSize() const {
     if (transfer_executor_->getUseBufferPool()) {

@@ -26,6 +26,7 @@
 namespace mooncake {
 
 class TransferExecutorBase;
+struct GlobalConfig;
 
 /**
  * Dispatcher interface: groups slices and enqueues to execution threads.
@@ -37,6 +38,11 @@ class ISliceDispatcher {
     virtual void stop() = 0;
     virtual ~ISliceDispatcher() = default;
 };
+
+// Returns the original delegate when disabled. Stop the wrapper before
+// destroying its executor; it joins its batch worker before stopping delegate.
+std::unique_ptr<ISliceDispatcher> WrapWithBatchingDispatcher(
+    std::unique_ptr<ISliceDispatcher> delegate, const GlobalConfig& config);
 
 /**
  * Default dispatcher: groups by target_id, enqueues to a transfer thread pool.

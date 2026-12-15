@@ -190,6 +190,8 @@ int AscendDirectTransport::install(std::string& local_server_name,
     dispatcher_ = std::make_unique<DefaultSliceDispatcher>(
         transfer_executor_.get(), local_engine_contexts_,
         local_engine_device_ids_);
+    dispatcher_ =
+        WrapWithBatchingDispatcher(std::move(dispatcher_), globalConfig());
     LOG(INFO) << "AscendDirectTransport: dispatcher=DefaultSliceDispatcher"
               << ", agent_mode=" << agent_mode_ << ", roce_mode=" << roce_mode_
               << ", local_devices=" << local_engine_device_ids_.size();

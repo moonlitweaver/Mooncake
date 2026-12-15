@@ -63,6 +63,19 @@ bool parseBoolConfigEnv(const char* value, const char* env_name, bool& output) {
     return false;
 }
 
+void parseAscendBatchSizeEnv(const char* name, size_t& output, size_t minimum,
+                             size_t maximum) {
+    const char* value = std::getenv(name);
+    if (!value) return;
+    auto parsed = TryParseInteger<size_t>(value);
+    if (parsed && *parsed >= minimum && *parsed <= maximum) {
+        output = *parsed;
+    } else {
+        LOG(WARNING) << "Ignore invalid " << name << "=" << value
+                     << ", expected [" << minimum << ", " << maximum << "]";
+    }
+}
+
 // Parses an all|local NIC selection variable; an unset or invalid value
 // keeps the current setting.
 void parseNicSelectionEnv(const char* env_name, NicSelection& output) {
@@ -129,6 +142,17 @@ static bool peerMemoryModuleLoaded() {
 }
 
 void loadGlobalConfig(GlobalConfig& config) {
+    if (const char* value = std::getenv("MC_ASCEND_BATCHING")) {
+        parseBoolConfigEnv(value, "MC_ASCEND_BATCHING", config.ascend_batching);
+    }
+    parseAscendBatchSizeEnv("MC_ASCEND_BATCH_MAX_SLICES",
+                            config.ascend_batch_max_slices, 1, 1048576);
+    parseAscendBatchSizeEnv("MC_ASCEND_BATCH_MAX_BYTES",
+                            config.ascend_batch_max_bytes, 1, size_t{1} << 40);
+    parseAscendBatchSizeEnv("MC_ASCEND_BATCH_MAX_PENDING_SLICES",
+                            config.ascend_batch_max_pending_slices, 1, 1048576);
+    parseAscendBatchSizeEnv("MC_ASCEND_BATCH_DELAY_US",
+                            config.ascend_batch_delay_us, 0, 1000000);
     if (const char* value = std::getenv("MC_ASCEND_STANDALONE_PAIRWISE");
         value != nullptr && value[0] != '\0') {
         parseBoolConfigEnv(value, "MC_ASCEND_STANDALONE_PAIRWISE",
