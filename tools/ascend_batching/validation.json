@@ -1,0 +1,62 @@
+{
+  "state": "pending_a3_validation",
+  "base": "7472d4eafd1d9d10fd0c73d67c1530576a4b3892",
+  "frozen_candidate_patch_sha256": "8fa3f12546d610e92ddfe01fe62ff93381c8bf29071d66facf9ac666b039d3c2",
+  "core_source_files": {
+    "docs/source/design/transfer-engine/transport/ascend_direct_transport.md": {
+      "before_sha256": "58a35e30bde15d2682bb2c29b1a0ca14e3cae74f1ea698329231c8826c2515a6",
+      "after_sha256": "98bd762aba874ffdbabfea86403c3f9af495999e4b3933f6c6d33f03708ebb75"
+    },
+    "mooncake-transfer-engine/include/config.h": {
+      "before_sha256": "6045ba646200cdc81d46bfe1adfcc34ac27fdec9199486e3eb11cf8e2bae7a73",
+      "after_sha256": "601b6c3c84f169640f271837fe9dd9c0fb62c11ff288a68e0980b6f47df0ab74"
+    },
+    "mooncake-transfer-engine/include/transport/ascend_transport/ascend_direct_transport/slice_dispatcher.h": {
+      "before_sha256": "26c0084c2ba0143c4e9c816544eb631f690ab132959a983f62e50e1cb957707a",
+      "after_sha256": "246707972ab4cd2dfa0472e0a3e4734a4b711dab8fd41410c856def06ad29813"
+    },
+    "mooncake-transfer-engine/include/transport/ascend_transport/ascend_direct_transport/timed_slice_batcher.h": {
+      "before_sha256": null,
+      "after_sha256": "154bb98fe004f49f337d04a0da957be18cf963fb3cf56ebb6a6d0bc8a44f1085"
+    },
+    "mooncake-transfer-engine/src/config.cpp": {
+      "before_sha256": "f4cf3ade825f32d9d1e738fa9235de5dd52f03d1cc0dd2452ca650d7a52021f9",
+      "after_sha256": "244786f617fe2dbb67f5d3d5f9423daacb175340652ed82ab1b2599f40c4098c"
+    },
+    "mooncake-transfer-engine/src/transport/ascend_transport/ascend_direct_transport/ascend_direct_transport.cpp": {
+      "before_sha256": "7eb6f4f9c44eb96e96a25800cd5023b03fcb217f4125125641cad0e00d95938b",
+      "after_sha256": "bf08f572c94b6d29b5ca244f09b776781bd988a6f2cac11fed401b9e893ea048"
+    },
+    "mooncake-transfer-engine/src/transport/ascend_transport/ascend_direct_transport/slice_dispatcher.cpp": {
+      "before_sha256": "dbd76de97d753595caf8519ab35366f51304a820c9f2404e4c7aa5f228dc34d5",
+      "after_sha256": "d5af00f56683f677e8fdebb4cb51a3f6295084722568f052364415c62806b227"
+    },
+    "mooncake-transfer-engine/tests/CMakeLists.txt": {
+      "before_sha256": "2fca620739af1b7873c98e737c7eeb1821cd2c51d1458620709cd2e993618637",
+      "after_sha256": "0666b642426164639874bce89dd88b5da5fd8e003beb4d209848749c47102f40"
+    },
+    "mooncake-transfer-engine/tests/ascend_direct_transport_test.cpp": {
+      "before_sha256": "c017f07f20a2f096f416b858ca6af7e26b9fc84b0c45e6bc016a1d5454b1d08b",
+      "after_sha256": "ab6ce3e1ccd730edcbc4890f2c02f7b9c09724f2295d0b11430353d01c94e37c"
+    },
+    "mooncake-transfer-engine/tests/config_test.cpp": {
+      "before_sha256": "ab03dfa3f35573555c0d16354436c51f664761643c7482bb9c6a08bd53821f76",
+      "after_sha256": "55e5127730d231a82ab9f14e60c86f0b9c15fb084e1a8bb7b7e9e829e5e131c1"
+    },
+    "mooncake-transfer-engine/tests/timed_slice_batcher_test.cpp": {
+      "before_sha256": null,
+      "after_sha256": "86136572887e73cbaf846074a3911d55c834abaab45bf3a3607ec9192cf82d13"
+    }
+  },
+  "local_validation": {
+    "queue_tests": 8,
+    "queue_repeated_rounds": 30,
+    "queue_asan_ubsan": "passed",
+    "config_tests": 2,
+    "adapter_cpu_extraction_tests": 4,
+    "benchmark_cpu_fixtures": 4,
+    "full_cann_build": "not_run",
+    "a3_performance": "not_run"
+  },
+  "disclosure": "OpenAI Codex assisted with implementation, tests, documentation and upload. No human DCO sign-off or hardware performance claim."
+}
